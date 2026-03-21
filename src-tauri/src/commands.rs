@@ -61,11 +61,11 @@ pub fn request_microphone() -> bool {
 }
 
 #[tauri::command]
-pub async fn validate_api_key(app: AppHandle, api_key: String) -> Result<(), String> {
+pub async fn validate_api_key(app: AppHandle, api_key: String, provider: String) -> Result<(), String> {
     let client = app
         .try_state::<reqwest::Client>()
         .ok_or("HTTP client not initialized")?;
-    crate::transcribe::validate_api_key(&client, &api_key)
+    crate::transcribe::validate_api_key(&client, &api_key, &provider)
         .await
         .map_err(|e| e.to_string())
 }
@@ -131,7 +131,13 @@ pub async fn retry_transcription(
     let wav_data = std::fs::read(audio_path).map_err(|e| e.to_string())?;
 
     let settings = crate::settings::get_settings();
-    if settings.api_key.is_empty() {
+    let is_self_hosted = matches!(settings.provider.as_str(), "fw24" | "fw229");
+    let active_key = match settings.provider.as_str() {
+        "groq" => &settings.groq_api_key,
+        "fw24" | "fw229" => &settings.provider, // dummy, not used
+        _ => &settings.api_key,
+    };
+    if !is_self_hosted && active_key.is_empty() {
         return Err("API key not configured".into());
     }
 
@@ -144,7 +150,7 @@ pub async fn retry_transcription(
     let client = app
         .try_state::<reqwest::Client>()
         .ok_or("HTTP client not initialized")?;
-    let text = transcribe::transcribe_audio(&client, &settings.api_key, &settings.model, wav_data, lang)
+    let text = transcribe::transcribe_audio(&client, active_key, &settings.model, wav_data, lang, &settings.provider)
         .await
         .map_err(|e| e.to_string())?;
 

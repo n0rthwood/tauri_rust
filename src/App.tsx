@@ -243,12 +243,12 @@ function App() {
     await invoke("save_settings", { settings });
   };
 
-  const testApiKey = async (key: string) => {
+  const testApiKey = async (key: string, provider: string) => {
     if (!key) return;
     setApiKeyStatus("testing");
     setApiKeyError(null);
     try {
-      await invoke("validate_api_key", { apiKey: key });
+      await invoke("validate_api_key", { apiKey: key, provider });
       setApiKeyStatus("ok");
     } catch (e) {
       setApiKeyStatus("error");
@@ -292,7 +292,7 @@ function App() {
 
   // Onboarding
   if (view === "onboarding" && settings) {
-    const canProceed = apiKeyStatus === "ok" && microphoneOk && (isMac ? accessibilityOk : true);
+    const canProceed = apiKeyStatus === "ok" && microphoneOk;
     return (
       <div className="p-6 max-w-md mx-auto">
         <div className="flex flex-col items-center mb-6">
@@ -304,34 +304,49 @@ function App() {
         </div>
 
         <div className="space-y-5">
-          {/* Step 1: API Key */}
+          {/* Step 1: Provider & API Key */}
           <div>
             <div className="flex items-center gap-2 mb-2">
               <span className="text-xs font-medium px-2 py-0.5 rounded-full" style={{ background: "var(--accent)", color: "white" }}>1</span>
-              <span className="text-sm font-medium">OpenAI API Key</span>
+              <span className="text-sm font-medium">STT Provider</span>
               {apiKeyStatus === "ok" && <span style={{ color: "#34c759" }}>&#10003;</span>}
             </div>
+            <select value={settings.provider} onChange={(e) => {
+              const p = e.target.value;
+              const modelMap: Record<string, string> = { openai: "gpt-4o-transcribe", groq: "whisper-large-v3-turbo", fw24: "large-v3", fw229: "large-v3" };
+              setSettings({ ...settings, provider: p, model: modelMap[p] || "whisper-1" });
+              setApiKeyStatus("untested");
+              setApiKeyError(null);
+            }} className="w-full px-3 py-2 rounded-lg text-sm outline-none mb-2" style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--text)" }}>
+              <option value="openai">OpenAI</option>
+              <option value="groq">Groq</option>
+              <option value="fw24">FasterWhisper (.24)</option>
+              <option value="fw229">FasterWhisper (.229)</option>
+            </select>
+            {!["fw24", "fw229"].includes(settings.provider) && (
             <input
               type="password"
-              value={settings.api_key}
+              value={settings.provider === "groq" ? settings.groq_api_key : settings.api_key}
               onChange={(e) => {
-                setSettings({ ...settings, api_key: e.target.value });
+                const key = e.target.value;
+                setSettings({ ...settings, ...(settings.provider === "groq" ? { groq_api_key: key } : { api_key: key }) });
                 setApiKeyStatus("untested");
                 setApiKeyError(null);
               }}
-              placeholder="sk-proj-..."
+              placeholder={settings.provider === "groq" ? "gsk_..." : "sk-proj-..."}
               className="w-full px-3 py-2 rounded-lg text-sm outline-none"
               style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--text)" }}
             />
+            )}
             <button
-              onClick={() => testApiKey(settings.api_key)}
-              disabled={!settings.api_key || apiKeyStatus === "testing"}
+              onClick={() => testApiKey(["fw24", "fw229"].includes(settings.provider) ? "unused" : (settings.provider === "groq" ? settings.groq_api_key : settings.api_key), settings.provider)}
+              disabled={!["fw24", "fw229"].includes(settings.provider) && !(settings.provider === "groq" ? settings.groq_api_key : settings.api_key) || apiKeyStatus === "testing"}
               className="w-full mt-2 px-3 py-2 rounded-lg text-sm font-medium"
               style={{
                 background: apiKeyStatus === "ok" ? "#34c75920" : "var(--accent)",
                 color: apiKeyStatus === "ok" ? "#34c759" : "white",
-                cursor: !settings.api_key || apiKeyStatus === "testing" ? "not-allowed" : "pointer",
-                opacity: !settings.api_key || apiKeyStatus === "testing" ? 0.5 : 1,
+                cursor: apiKeyStatus === "testing" ? "not-allowed" : "pointer",
+                opacity: apiKeyStatus === "testing" ? 0.5 : 1,
               }}
             >
               {apiKeyStatus === "testing" ? "Testing..." : apiKeyStatus === "ok" ? "Connected" : "Test Connection"}
@@ -426,21 +441,41 @@ function App() {
         </div>
         <div className="space-y-4">
           <div>
-            <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>API Key</label>
-            <input type="password" value={settings.api_key} onChange={(e) => {
-              setSettings({ ...settings, api_key: e.target.value });
+            <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>Provider</label>
+            <select value={settings.provider} onChange={(e) => {
+              const p = e.target.value;
+              const modelMap: Record<string, string> = { openai: "gpt-4o-transcribe", groq: "whisper-large-v3-turbo", fw24: "large-v3", fw229: "large-v3" };
+              setSettings({ ...settings, provider: p, model: modelMap[p] || "whisper-1" });
               setApiKeyStatus("untested");
               setApiKeyError(null);
-            }} placeholder="sk-..." className="w-full px-3 py-2 rounded-lg text-sm outline-none" style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--text)" }} />
+            }} className="w-full px-3 py-2 rounded-lg text-sm outline-none" style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--text)" }}>
+              <option value="openai">OpenAI</option>
+              <option value="groq">Groq</option>
+              <option value="fw24">FasterWhisper (.24)</option>
+              <option value="fw229">FasterWhisper (.229)</option>
+            </select>
+          </div>
+          {!["fw24", "fw229"].includes(settings.provider) && (
+          <div>
+            <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>API Key</label>
+            <input type="password" value={settings.provider === "groq" ? settings.groq_api_key : settings.api_key} onChange={(e) => {
+              const key = e.target.value;
+              setSettings({ ...settings, ...(settings.provider === "groq" ? { groq_api_key: key } : { api_key: key }) });
+              setApiKeyStatus("untested");
+              setApiKeyError(null);
+            }} placeholder={settings.provider === "groq" ? "gsk_..." : "sk-..."} className="w-full px-3 py-2 rounded-lg text-sm outline-none" style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--text)" }} />
+          </div>
+          )}
+          <div>
             <button
-              onClick={() => testApiKey(settings.api_key)}
-              disabled={!settings.api_key || apiKeyStatus === "testing"}
-              className="w-full mt-1.5 px-3 py-1.5 rounded-lg text-xs font-medium"
+              onClick={() => testApiKey(["fw24", "fw229"].includes(settings.provider) ? "unused" : (settings.provider === "groq" ? settings.groq_api_key : settings.api_key), settings.provider)}
+              disabled={!["fw24", "fw229"].includes(settings.provider) && !(settings.provider === "groq" ? settings.groq_api_key : settings.api_key) || apiKeyStatus === "testing"}
+              className="w-full px-3 py-1.5 rounded-lg text-xs font-medium"
               style={{
                 background: apiKeyStatus === "ok" ? "#34c75920" : "var(--border)",
                 color: apiKeyStatus === "ok" ? "#34c759" : "var(--text)",
-                cursor: !settings.api_key || apiKeyStatus === "testing" ? "not-allowed" : "pointer",
-                opacity: !settings.api_key || apiKeyStatus === "testing" ? 0.5 : 1,
+                cursor: apiKeyStatus === "testing" ? "not-allowed" : "pointer",
+                opacity: apiKeyStatus === "testing" ? 0.5 : 1,
               }}
             >
               {apiKeyStatus === "testing" ? "Testing..." : apiKeyStatus === "ok" ? "Connected" : "Test Connection"}
@@ -449,14 +484,26 @@ function App() {
               <p className="text-xs mt-1" style={{ color: "#ff453a" }}>{apiKeyError}</p>
             )}
           </div>
+          {!["fw24", "fw229"].includes(settings.provider) && (
           <div>
             <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>Model</label>
             <select value={settings.model} onChange={(e) => setSettings({ ...settings, model: e.target.value })} className="w-full px-3 py-2 rounded-lg text-sm outline-none" style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--text)" }}>
-              <option value="gpt-4o-transcribe">gpt-4o-transcribe</option>
-              <option value="gpt-4o-mini-transcribe">gpt-4o-mini-transcribe</option>
-              <option value="whisper-1">whisper-1</option>
+              {settings.provider === "openai" ? (
+                <>
+                  <option value="gpt-4o-transcribe">gpt-4o-transcribe</option>
+                  <option value="gpt-4o-mini-transcribe">gpt-4o-mini-transcribe</option>
+                  <option value="whisper-1">whisper-1</option>
+                </>
+              ) : (
+                <>
+                  <option value="whisper-large-v3-turbo">whisper-large-v3-turbo</option>
+                  <option value="whisper-large-v3">whisper-large-v3</option>
+                  <option value="distil-whisper-large-v3-en">distil-whisper-large-v3-en</option>
+                </>
+              )}
             </select>
           </div>
+          )}
           <div>
             <label className="block text-xs mb-1" style={{ color: "var(--text-secondary)" }}>Language</label>
             <select value={settings.language} onChange={(e) => setSettings({ ...settings, language: e.target.value })} className="w-full px-3 py-2 rounded-lg text-sm outline-none" style={{ background: "var(--card)", border: "1px solid var(--border)", color: "var(--text)" }}>

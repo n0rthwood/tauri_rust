@@ -1,18 +1,51 @@
 use anyhow::{Context, Result};
 use reqwest::multipart;
 
+fn endpoint_for_provider(provider: &str) -> &'static str {
+    match provider {
+        "groq" => "https://api.groq.com/openai/v1/audio/transcriptions",
+        "fw24" => "http://172.30.3.24:8765/transcribe",
+        "fw229" => "http://172.30.3.229:8765/transcribe",
+        _ => "https://api.openai.com/v1/audio/transcriptions",
+    }
+}
+
+fn is_self_hosted(provider: &str) -> bool {
+    matches!(provider, "fw24" | "fw229")
+}
+
+fn default_model_for_provider(provider: &str) -> &'static str {
+    match provider {
+        "groq" => "whisper-large-v3-turbo",
+        "fw24" | "fw229" => "large-v3",
+        _ => "whisper-1",
+    }
+}
+
 /// Validate API key by sending a tiny silent WAV to the transcription endpoint.
-pub async fn validate_api_key(client: &reqwest::Client, api_key: &str) -> Result<()> {
+pub async fn validate_api_key(client: &reqwest::Client, api_key: &str, provider: &str) -> Result<()> {
+    if is_self_hosted(provider) {
+        // For self-hosted, just check the health endpoint
+        let base = endpoint_for_provider(provider).replace("/transcribe", "/health");
+        let resp = client.get(&base).send().await.context("Network error: cannot reach server")?;
+        if !resp.status().is_success() {
+            anyhow::bail!("Server not healthy");
+        }
+        return Ok(());
+    }
+
     let wav = generate_silent_wav();
     let file_part = multipart::Part::bytes(wav)
         .file_name("test.wav")
         .mime_str("audio/wav")?;
+    let model = default_model_for_provider(provider);
     let form = multipart::Form::new()
         .part("file", file_part)
-        .text("model", "whisper-1".to_string());
+        .text("model", model.to_string());
 
+    let endpoint = endpoint_for_provider(provider);
     let resp = client
-        .post("https://api.openai.com/v1/audio/transcriptions")
+        .post(endpoint)
         .bearer_auth(api_key)
         .multipart(form)
         .send()
@@ -59,14 +92,19 @@ pub async fn transcribe_audio(
     model: &str,
     wav_data: Vec<u8>,
     language: Option<&str>,
+    provider: &str,
 ) -> Result<String> {
     let file_part = multipart::Part::bytes(wav_data)
         .file_name("audio.wav")
         .mime_str("audio/wav")?;
 
     let mut form = multipart::Form::new()
-        .part("file", file_part)
-        .text("model", model.to_string());
+        .part("file", file_part);
+
+    // Self-hosted Faster Whisper doesn't use "model" field
+    if !is_self_hosted(provider) {
+        form = form.text("model", model.to_string());
+    }
 
     if let Some(lang) = language {
         if lang != "auto" {
@@ -74,9 +112,12 @@ pub async fn transcribe_audio(
         }
     }
 
-    let resp = client
-        .post("https://api.openai.com/v1/audio/transcriptions")
-        .bearer_auth(api_key)
+    let endpoint = endpoint_for_provider(provider);
+    let mut req = client.post(endpoint);
+    if !is_self_hosted(provider) {
+        req = req.bearer_auth(api_key);
+    }
+    let resp = req
         .multipart(form)
         .send()
         .await

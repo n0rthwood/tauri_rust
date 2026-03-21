@@ -403,8 +403,15 @@ fn stop_and_transcribe(app_handle: &tauri::AppHandle) {
     let audio_path_str = audio_path.to_string_lossy().to_string();
 
     let settings = settings::get_settings();
-    if settings.api_key.is_empty() {
-        log::error!("API key not configured!");
+    let provider = settings.provider.clone();
+    let is_self_hosted = matches!(provider.as_str(), "fw24" | "fw229");
+    let api_key = match provider.as_str() {
+        "groq" => settings.groq_api_key.clone(),
+        "fw24" | "fw229" => String::new(), // no key needed
+        _ => settings.api_key.clone(),
+    };
+    if !is_self_hosted && api_key.is_empty() {
+        log::error!("API key not configured for provider '{}'!", provider);
         close_overlay(app_handle);
         if let Some(w) = app_handle.get_webview_window("main") {
             let _ = w.show();
@@ -417,10 +424,9 @@ fn stop_and_transcribe(app_handle: &tauri::AppHandle) {
     let history = history.inner().clone();
     let model = settings.model.clone();
     let language = settings.language.clone();
-    let api_key = settings.api_key.clone();
     let http_client = app_handle.state::<reqwest::Client>().inner().clone();
 
-    log::info!("Calling API with model={}...", model);
+    log::info!("Calling API with provider={}, model={}...", provider, model);
 
     let duration_ms = if sample_rate > 0 {
         Some((sample_count as i64 * 1000) / sample_rate as i64)
@@ -435,7 +441,7 @@ fn stop_and_transcribe(app_handle: &tauri::AppHandle) {
             Some(language.as_str())
         };
 
-        match transcribe::transcribe_audio(&http_client, &api_key, &model, wav_data, lang).await {
+        match transcribe::transcribe_audio(&http_client, &api_key, &model, wav_data, lang, &provider).await {
             Ok(text) => {
                 log::info!("Transcription: {}", text);
 
